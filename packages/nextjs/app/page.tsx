@@ -122,17 +122,22 @@ const Home: NextPage = () => {
             />
           )}
           <div className="flex justify-center items-center mt-8">
-            <div className="font-mono text-center text-base flex flex-col sm:flex-row">
-              <span className="font-bold text-base-content/70 mr-2">:: PrecogMaster{masterVersion.toUpperCase()} ::</span>
-              <a
-                href={explorerLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 hover:underline text-accent flex-col sm:flex-row break-all font-mono"
-              >
-                {precogMasterAddress}
-                <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-              </a>
+            <div className="font-mono text-center text-base flex flex-col items-center gap-1">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-center gap-1 sm:gap-2">
+                <span className="font-bold text-base-content/70">:: PrecogMaster{masterVersion.toUpperCase()} ::</span>
+                <a
+                  href={explorerLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:underline text-accent break-all font-mono text-sm md:text-base"
+                >
+                  {precogMasterAddress}
+                  <ArrowTopRightOnSquareIcon className="w-3 h-3" />
+                </a>
+              </div>
+              <span className="text-xs text-base-content/50">
+                Disclaimer: this app is only for development and statistical analysis.
+              </span>
             </div>
           </div>
         </div>

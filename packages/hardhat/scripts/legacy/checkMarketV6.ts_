@@ -17,7 +17,7 @@ async function main() {
     const marketId: number = 3;
     const account: string = '0x9475A4C1BF5Fc80aE079303f14B523da19619c16';
 
-    // Get master contract instance from recieved parameters
+    // Get master contract instance from received parameters
     const master: PrecogMasterV6 = await ethers.getContractAt('PrecogMasterV6', contractAddress);
     const precogAddress = '0x7779ec685Aa0bf5483B3e0c15dAf246d2d978888';
     const pre: PrecogToken = await ethers.getContractAt('PrecogToken', precogAddress);

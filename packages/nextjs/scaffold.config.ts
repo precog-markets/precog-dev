@@ -13,7 +13,7 @@ export type ScaffoldConfig = {
 
 const scaffoldConfig = {
     // The networks on which your DApp is live
-    targetNetworks: [chains.base, chains.baseSepolia, chains.arbitrum],
+    targetNetworks: [chains.base, chains.arbitrum, chains.mainnet, chains.baseSepolia],
     // targetNetworks: [chains.hardhat],
 
     // The interval at which your front-end polls the RPC servers for new data

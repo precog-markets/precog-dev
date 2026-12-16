@@ -14,6 +14,9 @@ import { fromInt128toNumber } from "~~/utils/numbers";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "./Charts";
 import { useTargetNetwork } from "~~/hooks/scaffold-eth/useTargetNetwork";
 
+// Only expose trading in development builds to avoid legal issues on public deployments.
+const isTradingEnabled = process.env.NODE_ENV === "development";
+
 export function MarketListV8({
   markets,
   searchFilter,
@@ -188,14 +191,16 @@ function MarketItemV8({
             <button className="btn btn-sm btn-primary" onClick={() => setShowPrices(!showPrices)}>
               {showPrices ? "Hide" : "Show"} Prices
             </button>
-            <button className="btn btn-sm btn-primary" onClick={() => setShowTrading(!showTrading)}>
-              {showTrading ? "Hide" : "Start"} Trading
-            </button>
+            {isTradingEnabled && (
+              <button className="btn btn-sm btn-primary" onClick={() => setShowTrading(!showTrading)}>
+                {showTrading ? "Hide" : "Start"} Trading
+              </button>
+            )}
           </div>
 
           {showDetails && <MarketDetailedInfoV8 market={market} />}
           {showPrices && <MarketPricesV8 market={market} />}
-          {showTrading && <MarketTradingPanelV8 market={market} targetNetwork={targetNetwork} />}
+          {isTradingEnabled && showTrading && <MarketTradingPanelV8 market={market} targetNetwork={targetNetwork} />}
         </div>
       </div>
     </div>
@@ -742,8 +747,7 @@ function MarketTradingPanelV8({
                     onClick={async () => {
                       if (buyCalculations?.actualShares && buyCalculations.actualPrice) {
                         try {
-                          const maxTokenIn = Number(inputValue);
-                          await executeBuy(market.marketId, outcomeIndex, buyCalculations.actualShares, market.market, maxTokenIn);
+                          await executeBuy(market.marketId, outcomeIndex, buyCalculations.actualShares, market.market);
                           resetTradingForm();
                           await refetchAccountShares();
                         } catch (error) {
@@ -760,8 +764,7 @@ function MarketTradingPanelV8({
                     onClick={async () => {
                       if (buyCalculations?.actualShares && buyCalculations.actualPrice) {
                         try {
-                          const maxTokenIn = Number(inputValue);
-                          await executeOwnedBuy(market.marketId, outcomeIndex, buyCalculations.actualShares, market.market, maxTokenIn);
+                          await executeOwnedBuy(market.marketId, outcomeIndex, buyCalculations.actualShares, market.market);
                           resetTradingForm();
                           await refetchAccountShares();
                         } catch (error) {
@@ -778,13 +781,11 @@ function MarketTradingPanelV8({
                     onClick={async () => {
                       if (buyCalculations?.actualShares && buyCalculations.actualPrice && permit2Address) {
                         try {
-                          const maxTokenIn = Number(inputValue);
                           await executePermit2Buy(
                             market.marketId,
                             outcomeIndex,
                             buyCalculations.actualShares,
                             market.market,
-                            maxTokenIn,
                             permit2Address as `0x${string}`,
                           );
                           resetTradingForm();

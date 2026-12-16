@@ -14,6 +14,9 @@ import { formatCategoryCsv } from "~~/utils/marketCategories";
 import { fromInt128toNumber } from "~~/utils/numbers";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "./Charts";
 
+// Only expose trading in development builds to avoid legal issues on public deployments.
+const isTradingEnabled = process.env.NODE_ENV === "development";
+
 /**
  * Main component that renders a list of prediction markets
  */
@@ -65,7 +68,6 @@ const MarketItem = ({ market, targetNetwork }: { market: MarketInfo; targetNetwo
   const [showDetails, setShowDetails] = useState(false);
   const [showPrices, setShowPrices] = useState(false);
   const [showTrading, setShowTrading] = useState(false);
-
   const { status, className } = getMarketStatus(market.startTimestamp, market.endTimestamp);
 
   return (
@@ -146,15 +148,17 @@ const MarketItem = ({ market, targetNetwork }: { market: MarketInfo; targetNetwo
             <button className="btn btn-sm btn-primary" onClick={() => setShowPrices(!showPrices)}>
               {showPrices ? "Hide" : "Show"} Prices
             </button>
-            <button className="btn btn-sm btn-primary" onClick={() => setShowTrading(!showTrading)}>
-              {showTrading ? "Hide" : "Start"} Trading
-            </button>
+            {isTradingEnabled && (
+              <button className="btn btn-sm btn-primary" onClick={() => setShowTrading(!showTrading)}>
+                {showTrading ? "Hide" : "Start"} Trading
+              </button>
+            )}
           </div>
 
           {/* Conditional Renders so that we don't have to fetch the data if the user doesn't want to see it */}
           {showDetails && <MarketDetailedInfo market={market} />}
           {showPrices && <MarketPrices market={market} />}
-          {showTrading && <MarketTradingPanel market={market} targetNetwork={targetNetwork} />}
+          {isTradingEnabled && showTrading && <MarketTradingPanel market={market} targetNetwork={targetNetwork} />}
         </div>
       </div>
     </div>
@@ -661,14 +665,11 @@ const MarketTradingPanel = ({
               onClick={async () => {
                 if (tradeType === "BUY" && buyCalculations?.actualShares && buyCalculations.actualPrice) {
                   try {
-                    // Transform user input into decimal number
-                    const maxTokenIn = Number(inputValue);
                     await executeBuy(
                       market.marketId,
                       outcomeIndex,
                       buyCalculations.actualShares,
                       market.market,
-                      maxTokenIn,
                     );
                     // Reset form and refetch data after successful trade
                     resetTradingForm();

@@ -98,19 +98,40 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
 
 
   /**
+   * Fresh buy quote + 1% slippage, as collateral base units.
+   */
+  const getBuyMaxAmountIn = async (
+    marketId: number,
+    marketOutcome: number,
+    sharesToTrade: number,
+    tokenDecimals: number,
+  ): Promise<bigint> => {
+    if (!publicClient || !masterContract) {
+      throw new Error("Missing dependencies for buy price quote");
+    }
+    const priceResult = (await publicClient.readContract({
+      address: masterContract.address,
+      abi: masterContract.abi,
+      functionName: "marketBuyPrice",
+      args: [BigInt(marketId), BigInt(marketOutcome), fromNumberToInt128(sharesToTrade)],
+    })) as bigint;
+    const price = fromInt128toNumber(priceResult);
+    const maxTokenIn = price * 1.01; // 1% slippage, can be dynamic in the future
+    return parseUnits(maxTokenIn.toString(), tokenDecimals);
+  };
+
+  /**
    * Executes a buy transaction for market shares
    * @param marketId - ID of the market to buy shares in
    * @param marketOutcome - Outcome ID to buy
    * @param sharesToTrade - Number of shares to buy (number, not int128)
    * @param marketAddress - Address of the market contract
-   * @param maxTokenIn - Maximum amount of tokens to spend (number, not wei)
    */
   const executeBuy = async (
     marketId: number,
     marketOutcome: number,
     sharesToTrade: number,
     marketAddress: string,
-    maxTokenIn: number
   ) => {
     if (!connectedAddress || !masterContract || !marketContract || !publicClient) {
       notification.error("Missing dependencies for trade execution");
@@ -139,7 +160,7 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
         args: [],
       }) as number;
 
-      const maxTokenWei = parseUnits(maxTokenIn.toString(), tokenDecimals);
+      const maxTokenWei = await getBuyMaxAmountIn(marketId, marketOutcome, sharesToTrade, tokenDecimals);
 
       if (balance < maxTokenWei) {
         notification.error("Insufficient token balance");
@@ -193,14 +214,12 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
    * @param marketOutcome - Outcome ID to buy
    * @param sharesToTrade - Number of shares to buy (number, not int128)
    * @param marketAddress - Address of the market contract
-   * @param maxTokenIn - Maximum amount of tokens to spend (number, not wei)
    */
   const executeOwnedBuy = async (
     marketId: number,
     marketOutcome: number,
     sharesToTrade: number,
     marketAddress: string,
-    maxTokenIn: number
   ) => {
     if (!connectedAddress || !masterContract || !marketContract || !publicClient) {
       notification.error("Missing dependencies for trade execution");
@@ -226,7 +245,7 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
         args: [],
       }) as number;
 
-      const maxTokenWei = parseUnits(maxTokenIn.toString(), tokenDecimals);
+      const maxTokenWei = await getBuyMaxAmountIn(marketId, marketOutcome, sharesToTrade, tokenDecimals);
 
       if (balance < maxTokenWei) {
         notification.error("Insufficient token balance");
@@ -306,7 +325,7 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
 
       // Calculate min out of tokens to receive for this sell
       const price = fromInt128toNumber(priceResult);
-      const minTokenOut = price * 0.999; // Add 0.1% slippage
+      const minTokenOut = price * 0.99; // 1% slippage, can be dynamic in the future
       const minOut = parseUnits(minTokenOut.toString(), tokenDecimals);
 
       // Execute sell transaction
@@ -402,7 +421,6 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
     marketOutcome: number,
     sharesToTrade: number,
     marketAddress: string,
-    maxTokenIn: number,
     permit2Address?: `0x${string}`,
   ) => {
     if (!connectedAddress || !masterContract || !marketContract || !publicClient) {
@@ -418,7 +436,7 @@ export function useMarketActions(version: PrecogMasterVersion = "v8") {
         publicClient.readContract({ address: collateral, abi: erc20Abi, functionName: "decimals", args: [] }) as Promise<number>,
       ]);
 
-      const maxTokenWei = parseUnits(maxTokenIn.toString(), tokenDecimals);
+      const maxTokenWei = await getBuyMaxAmountIn(marketId, marketOutcome, sharesToTrade, tokenDecimals);
 
       if (balance < maxTokenWei) {
         notification.error("Insufficient token balance");

@@ -34,6 +34,16 @@ interface IPermit2 {
         address owner,
         bytes calldata signature
     ) external;
+
+    /** @notice Executes a token transfer using a signature-based permit with witness */
+    function permitWitnessTransferFrom(
+        PermitTransferFrom memory permit,
+        SignatureTransferDetails calldata transferDetails,
+        address owner,
+        bytes32 witness,
+        string calldata witnessTypeString,
+        bytes calldata signature
+    ) external;
 }
 
 /**

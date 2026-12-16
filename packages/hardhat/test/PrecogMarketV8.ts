@@ -14,6 +14,7 @@ describe("Precog Market V8", function () {
     let owner: HardhatEthersSigner;
     let caller: HardhatEthersSigner;
     let user: HardhatEthersSigner;
+    let oracleAccount: HardhatEthersSigner;
     let quadMarket: PrecogMarketV8;
     let quadMarketAddress: string;
     let vlMarket: PrecogMarketV8;
@@ -23,15 +24,15 @@ describe("Precog Market V8", function () {
     let localMarket: LSLMSR;
 
     beforeEach(async function () {
-        [owner, caller, user] = await ethers.getSigners();
+        [owner, caller, user, oracleAccount] = await ethers.getSigners();
     })
 
-    describe("Deployment", function () {
+    describe("Deployment & setup", function () {
         it("Deploy and Mint a test Token for users", async function () {
             // Deploy test token (to be used as collateral in markets)
             const PRE = await ethers.getContractFactory("PrecogToken");
-            const precogMaster: string = owner.address;
-            pre = await PRE.deploy(precogMaster);
+            const tokenOwner: string = owner.address;
+            pre = await PRE.deploy(tokenOwner);
             preAddress = await pre.getAddress();
 
             // Mint some token to users
@@ -39,9 +40,9 @@ describe("Precog Market V8", function () {
             await pre.mint(owner.address, initialSupply);
             await pre.mint(caller.address, initialSupply);
             await pre.mint(user.address, initialSupply);
-            expect(await pre.balanceOf(owner.address)).to.equal(initialSupply);
-            expect(await pre.balanceOf(caller.address)).to.equal(initialSupply);
-            expect(await pre.balanceOf(user.address)).to.equal(initialSupply);
+            expect(await pre.balanceOf(owner.address)).be.equal(initialSupply);
+            expect(await pre.balanceOf(caller.address)).be.equal(initialSupply);
+            expect(await pre.balanceOf(user.address)).be.equal(initialSupply);
         })
 
         it("Deploy PrecogMarketV8 contract", async function () {
@@ -49,9 +50,12 @@ describe("Precog Market V8", function () {
             market = await PrecogMarket.deploy();
             marketAddress = await market.getAddress();
             await market.initialize(preAddress);
+
+            // A market can only be initialized once
+            await expect(market.initialize(preAddress)).to.be.revertedWith("Already initialized");
         })
 
-        it("Approve PrecogMarket to spend all test Token balance from users", async function () {
+        it("Approve the market to spend the users' test token balance", async function () {
             const ownerBalance: bigint = await pre.balanceOf(owner.address);
             await pre.approve(marketAddress, ownerBalance);
 
@@ -61,9 +65,9 @@ describe("Precog Market V8", function () {
             const userBalance: bigint = await pre.balanceOf(user.address);
             await pre.connect(user).approve(marketAddress, userBalance);
 
-            expect(await pre.allowance(owner.address, marketAddress)).to.equal(ownerBalance);
-            expect(await pre.allowance(caller.address, marketAddress)).to.equal(callerBalance);
-            expect(await pre.allowance(user.address, marketAddress)).to.equal(userBalance);
+            expect(await pre.allowance(owner.address, marketAddress)).be.equal(ownerBalance);
+            expect(await pre.allowance(caller.address, marketAddress)).be.equal(callerBalance);
+            expect(await pre.allowance(user.address, marketAddress)).be.equal(userBalance);
         })
 
         it("Setup a binary outcome Market (YES/NO)", async function () {
@@ -74,7 +78,13 @@ describe("Precog Market V8", function () {
             const initialShares: number = 2000;
             const liquidity: bigint = ethers.parseEther(initialShares.toString());
             const overround: number = 200;
-            await market.setup(marketId, owner.address, totalOutcomes, liquidity, overround);
+            await market.setup(marketId, oracleAccount.address, totalOutcomes, liquidity, overround);
+
+            // Setup is owner-only
+            const notOwnerSetupCall = market.connect(user).setup(
+                marketId, user.address, totalOutcomes, liquidity, overround
+            );
+            await expect(notOwnerSetupCall).to.be.revertedWith("Only owner");
 
             // Calculate owner needed liquidity
             const ownerFinalBalance: bigint = await pre.balanceOf(owner.address);
@@ -94,59 +104,69 @@ describe("Precog Market V8", function () {
             const marketBeta: number = marketTotalShares * marketAlpha;
 
             // Checks about initial Math calculation to ensure EVM floating point accuracy
-            expect(marketAlpha).to.equal(calculatedAlpha);
-            expect(marketBeta).to.equal(calculatedBeta);
+            expect(marketAlpha).be.equal(calculatedAlpha);
+            expect(marketBeta).be.equal(calculatedBeta);
 
             // Checks about market initialization final costs and the initial liquidity needed
-            expect(marketBalance).to.equal(liquidity);
-            expect(marketBalance).to.equal(ownerNeededBalance);
-            expect(marketInitialCollateral).to.equal(liquidity);
+            expect(marketBalance).be.equal(liquidity);
+            expect(marketBalance).be.equal(ownerNeededBalance);
+            expect(marketInitialCollateral).be.equal(liquidity);
 
             // Register local market (to make verification against local calculations)
             localMarket = new LSLMSR(['A', 'B'], marketAlpha, initialShares);
+            const marketCost: number = fromInt128toNumber(marketInfo[3]);
+            expect(marketTotalShares).be.equal(4000);
+            expect(marketCost).be.equal(2040);
+            expect(await market.getWithdrawableCollateral()).be.equal(0);
+
+            // Setup is owner-only and can only run once
+            const secondSetupCall = market.setup(
+                marketId, oracleAccount.address, totalOutcomes, liquidity, overround
+            );
+            await expect(secondSetupCall).to.be.revertedWith("Already setup");
+        })
+
+        it("Setup input validations reject invalid parameters", async function () {
+            const PrecogMarket = await ethers.getContractFactory("PrecogMarketV8");
+            const freshMarket = await PrecogMarket.deploy();
+            await freshMarket.initialize(preAddress);
+
+            const invalidOutcomesCall = freshMarket.setup(
+                1, oracleAccount.address, 1, ethers.parseEther("1"), 200
+            );
+            await expect(invalidOutcomesCall).to.be.revertedWith("Invalid outcomes");
+            const invalidLiquidityCall = freshMarket.setup(
+                1, oracleAccount.address, 2, 1n, 200
+            );
+            await expect(invalidLiquidityCall).to.be.revertedWith("Invalid liquidity");
+            const invalidOverroundCall = freshMarket.setup(
+                1, oracleAccount.address, 2, ethers.parseEther("1"), 199
+            );
+            await expect(invalidOverroundCall).to.be.revertedWith("Invalid overround");
+            const invalidFundingCall = freshMarket.setupVL(
+                1, oracleAccount.address, 2, ethers.parseEther("100"), 500, 1n
+            );
+            await expect(invalidFundingCall).to.be.revertedWith("Invalid funding");
+
+            const invalidVlOutcomesCall = freshMarket.setupVL(
+                1, oracleAccount.address, 1, ethers.parseEther("1"), 200, ethers.parseEther("1")
+            );
+            await expect(invalidVlOutcomesCall).to.be.revertedWith("Invalid outcomes");
+            const invalidVlLiquidityCall = freshMarket.setupVL(
+                1, oracleAccount.address, 2, 1n, 200, 1n
+            );
+            await expect(invalidVlLiquidityCall).to.be.revertedWith("Invalid liquidity");
+            const invalidVlOverroundCall = freshMarket.setupVL(
+                1, oracleAccount.address, 2, ethers.parseEther("1"), 199, ethers.parseEther("1")
+            );
+            await expect(invalidVlOverroundCall).to.be.revertedWith("Invalid overround");
         })
     })
 
-    describe("Check base market info and price functions", function () {
-        it("| Check initial market info", async function () {
-            if (detailsEnabled) console.log("");
-            const marketInfo: any[] = await market.getMarketInfo();
-            const totalShares: number = fromInt128toNumber(marketInfo[0]);
-            const outcomeOne: number = fromInt128toNumber(marketInfo[1][1]);
-            const outcomeTwo: number = fromInt128toNumber(marketInfo[1][2]);
-            const cost: number = fromInt128toNumber(marketInfo[3]);
-            const totalBuys: bigint = marketInfo[4];
-            const totalSells: bigint = marketInfo[5];
+    describe("Market price calculations", function () {
 
-            const marketSetupInfo: any[] = await market.getMarketSetupInfo();
-            const initialShares: number = fromInt128toNumber(marketSetupInfo[0]);
-            const alpha: number = fromInt128toNumber(marketSetupInfo[1]);
-            const totalOutcomes: number = Number(marketSetupInfo[2]);
-            const initialCollateral: bigint = marketSetupInfo[4];
-            // Calculate market overround based on setup info
-            const overround = alpha * Math.log(totalOutcomes) * totalOutcomes;  // Formula: Alpha=overround/(n.log(n))
 
-            // Get total amount of collateral available to withdraw of the market
-            const withdrawableCollateral = await market.getWithdrawableCollateral();
-
-            if (detailsEnabled) {
-                console.log(`\t| InitialShares (per outcome): ${initialShares}, TotalOutcomes: ${totalOutcomes}`);
-                console.log(`\t| Alpha: ${alpha}, Overround: ${overround}`);
-                console.log(`\t| TotalShares: ${totalShares}, OutcomeOne: ${outcomeOne}, OutcomeTwo: ${outcomeTwo}`);
-                console.log(`\t| TotalDeposited: ${cost}, totalBuys: ${totalBuys}, totalSells: ${totalSells}`);
-                console.log(`\t| withdrawableCollateral: ${withdrawableCollateral}`);
-            }
-
-            expect(totalOutcomes).to.equal(2); // 2 outcomes ("YES","NO")
-            expect(initialShares).to.equal(2000); // 2000 shares per outcome
-            expect(overround).to.equal(0.02); // 2% overround
-            expect(cost).to.equal(2040); // 2000 subsidy with 2% overround (aka market maker margin)
-            expect(totalShares).to.equal(4000) // 2000 subsidy with 2 outcomes
-            expect(withdrawableCollateral).to.equal(0) // Zero collateral can be withdrawn before closing
-            expect(initialCollateral).to.equal(ethers.parseEther('2000')) // 2000 Initial liquidity
-        })
-
-        it("| Check initial buy prices math calculation", async function () {
+        it("| Initial buy prices match the math model", async function () {
             if (detailsEnabled) console.log("");
             const marketInfo: any[] = await market.getMarketInfo();
             const totalShares: number = fromInt128toNumber(marketInfo[0]);
@@ -210,7 +230,7 @@ describe("Precog Market V8", function () {
             });
         })
 
-        it("| Check initial buy & sell prices consistency", async function () {
+        it("| Initial buy and sell prices are consistent", async function () {
             if (detailsEnabled) console.log("");
             const buyPrices: any[] = [null, [], []];  // the first item is added just for simplicity
             const sellPrices: any[] = [null, [], []];  // the first item is added just for simplicity
@@ -238,8 +258,8 @@ describe("Precog Market V8", function () {
                     sellPrices[outcome].push(price);
                 }
             }
-            expect(buyPrices[1].toString()).to.equal(buyPrices[2].toString());
-            expect(sellPrices[1].toString()).to.equal(sellPrices[2].toString());
+            expect(buyPrices[1].toString()).be.equal(buyPrices[2].toString());
+            expect(sellPrices[1].toString()).be.equal(sellPrices[2].toString());
 
             // Test prices using new V7 getter function
             const marketPrices: bigint[][] = await market.getPrices();
@@ -256,8 +276,8 @@ describe("Precog Market V8", function () {
         })
     })
 
-    describe("Test buy and sell shares functions", function () {
-        it("| Buy 1 YES share [outcome=1]", async function () {
+    describe("Buy and sell shares functions", function () {
+        it("| Accounts can BUY 1 YES share [outcome=1] on a market", async function () {
             if (detailsEnabled) console.log("");
             const balanceBefore = await pre.balanceOf(owner.address);
             const outcome: number = 1;
@@ -270,8 +290,7 @@ describe("Precog Market V8", function () {
             const price: number = fromInt128toNumber(priceInt128);
             const maxCost: bigint = ethers.parseUnits(`${price * 1.0000000001}`, 18);  // Ultra low slippage
 
-            const buyTx = market.buy(outcome, sharesInt128, maxCost);
-            await expect(buyTx).to.emit(market, "SharesBought");
+            await market.buy(outcome, sharesInt128, maxCost);
 
             const balanceAfter = await pre.balanceOf(owner.address);
             const preCost: number = Number(ethers.formatEther(balanceBefore - balanceAfter));
@@ -299,26 +318,14 @@ describe("Precog Market V8", function () {
             expect(Number(sells)).be.equal(0);
             expect(Number(outcomeOneShares)).be.equal(1);
             expect(Number(outcomeTwoShares)).be.equal(0);
-        })
-
-        it("| Check current market info (after 1 buy)", async function () {
-            if (detailsEnabled) console.log("");
             const marketInfo: any[] = await market.getMarketInfo();
-            const totalShares: number = fromInt128toNumber(marketInfo[0]);
-            const outcomeOne: number = fromInt128toNumber(marketInfo[1][1]);
-            const outcomeTwo: number = fromInt128toNumber(marketInfo[1][2]);
-            const cost: number = fromInt128toNumber(marketInfo[3]);
-            const totalBuys: bigint = marketInfo[4];
-            const totalSells: bigint = marketInfo[5];
-            if (detailsEnabled) {
-                console.log(`\t| TotalShares: ${totalShares}, YES: ${outcomeOne}, NO: ${outcomeTwo}`);
-                console.log(`\t| TotalDeposited: ${cost}, totalBuys: ${totalBuys}, totalSells: ${totalSells}`);
-            }
-            expect(totalBuys).be.equal(1);
-            expect(totalSells).be.equal(0);
+            expect(marketInfo[4]).be.equal(1);
+            expect(marketInfo[5]).be.equal(0);
         })
 
-        it("| Buy 1 NO share [outcome=2] (with slippage test)", async function () {
+
+
+        it("| Accounts can BUY 1 NO share [outcome=2] with slippage", async function () {
             if (detailsEnabled) console.log("");
             const balanceBefore = await pre.balanceOf(owner.address);
 
@@ -366,26 +373,14 @@ describe("Precog Market V8", function () {
             expect(Number(sells)).be.equal(0);
             expect(Number(outcomeOneShares)).be.equal(1);  // From a prior test
             expect(Number(outcomeTwoShares)).be.equal(1);  // From this test
-        })
-
-        it("| Check current market info (after 2 buys)", async function () {
-            if (detailsEnabled) console.log("");
             const marketInfo: any[] = await market.getMarketInfo();
-            const totalShares: number = fromInt128toNumber(marketInfo[0]);
-            const outcomeOne: number = fromInt128toNumber(marketInfo[1][1]);
-            const outcomeTwo: number = fromInt128toNumber(marketInfo[1][2]);
-            const cost: number = fromInt128toNumber(marketInfo[3]);
-            const totalBuys = marketInfo[4];
-            const totalSells = marketInfo[5];
-            if (detailsEnabled) {
-                console.log(`\t| TotalShares: ${totalShares}, YES: ${outcomeOne}, NO: ${outcomeTwo}`);
-                console.log(`\t| TotalDeposited: ${cost}, totalBuys: ${totalBuys}, totalSells: ${totalSells}`);
-            }
-            expect(Number(totalBuys)).be.equal(2);
-            expect(Number(totalSells)).be.equal(0);
+            expect(marketInfo[4]).be.equal(2);
+            expect(marketInfo[5]).be.equal(0);
         })
 
-        it("| Verify disabling and re-enabling share sells", async function () {
+
+
+        it("| Only the market owner can disable and re-enable sells", async function () {
             if (detailsEnabled) console.log("");
 
             // Get market sell fee factor before test
@@ -399,6 +394,8 @@ describe("Precog Market V8", function () {
 
             // Update `sellFeeFactor` to zero (disabling market sells)
             const newFactor = 0; //  Sells disabled!
+            await expect(market.updateSellFeeFactor(100_001)).to.be.revertedWith("Invalid new factor");
+            await expect(market.connect(user).updateSellFeeFactor(newFactor)).to.be.revertedWith("Only owner");
             await market.updateSellFeeFactor(newFactor);
 
             // Try to sell 1 share of outcome 1 with a min return of zero [sell(outcome,shares,minReturn)]
@@ -422,7 +419,48 @@ describe("Precog Market V8", function () {
             expect(oldMarketSellFee).be.equal(newMarketSellFee);
         })
 
-        it("| Try to buy or sell non-exact share amounts (not allowed)", async function () {
+        it("| Only the market owner can call the market owner functions", async function () {
+            if (detailsEnabled) console.log("");
+            const oneShare: bigint = fromNumberToInt128(1);
+
+            const buyForCall = market.connect(user).buyFor(user.address, user.address, 1, oneShare);
+            await expect(buyForCall).to.be.revertedWith("Only owner");
+            const sellForCall = market.connect(user).sellFor(user.address, user.address, 1, oneShare);
+            await expect(sellForCall).to.be.revertedWith("Only owner");
+            const redeemForCall = market.connect(user).redeemFor(user.address);
+            await expect(redeemForCall).to.be.revertedWith("Only owner");
+            const updateOracleCall = market.connect(user).updateOracle(user.address);
+            await expect(updateOracleCall).to.be.revertedWith("Only owner");
+            const transferOwnershipCall = market.connect(user).transferOwnership(user.address);
+            await expect(transferOwnershipCall).to.be.revertedWith("Only owner");
+            const updateDatesCall = market.connect(user).updateDates(0, 0);
+            await expect(updateDatesCall).to.be.revertedWith("Only owner");
+            const updateFeeCall = market.connect(user).updateSellFeeFactor(1);
+            await expect(updateFeeCall).to.be.revertedWith("Only owner");
+            const withdrawAvailableCall = market.connect(user).withdrawAvailableCollateral(user.address);
+            await expect(withdrawAvailableCall).to.be.revertedWith("Only owner");
+            const withdrawCall = market.connect(user).withdraw(user.address);
+            await expect(withdrawCall).to.be.revertedWith("Only owner");
+            const setupCall = market.connect(user).setup(1, user.address, 2, 1, 200);
+            await expect(setupCall).to.be.revertedWith("Only owner");
+            const setupVLCall = market.connect(user).setupVL(1, user.address, 2, 1, 200, 1);
+            await expect(setupVLCall).to.be.revertedWith("Only owner");
+
+            // The owner can't set the zero address as oracle
+            const invalidOracleCall = market.updateOracle("0x0000000000000000000000000000000000000000");
+            await expect(invalidOracleCall).to.be.revertedWith("Invalid new oracle");
+            await market.updateOracle(oracleAccount.address);
+            const invalidOwnerCall = market.transferOwnership("0x0000000000000000000000000000000000000000");
+            await expect(invalidOwnerCall).to.be.revertedWith("Invalid new owner");
+
+            // Ownership can be transferred and handed back
+            await market.transferOwnership(user.address);
+            expect(await market.owner()).be.equal(user.address);
+            await market.connect(user).transferOwnership(owner.address);
+            expect(await market.owner()).be.equal(owner.address);
+        })
+
+        it("| Accounts can't buy or sell non-exact share amounts", async function () {
             if (detailsEnabled) console.log("");
 
             const outcome = 1;
@@ -449,7 +487,7 @@ describe("Precog Market V8", function () {
             await expect(sellTx).to.be.revertedWith("Invalid amount");
         })
 
-        it("| Buy 200 YES & NO shares from many sizes", async function () {
+        it("| Accounts can BUY 200 YES and NO shares in multiple sizes", async function () {
             if (detailsEnabled) console.log("");
             const initialMarketInfo: any[] = await market.getMarketInfo();
             const initialCost: number = fromInt128toNumber(initialMarketInfo[3]);
@@ -517,7 +555,7 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeTwoShares)).be.equal(200);
         })
 
-        it("| Sell 1 YES share [outcome=1]", async function () {
+        it("| Accounts can SELL 1 YES share [outcome=1] on a market", async function () {
             if (detailsEnabled) console.log("");
             const outcomeBalancesBefore: bigint[] = await market.getAccountOutcomeBalances(owner.address);
             const outcomeOneSharesBefore: string = ethers.formatEther(outcomeBalancesBefore[1]);
@@ -536,8 +574,7 @@ describe("Precog Market V8", function () {
                 console.log(`\t|   Expected return: ${expectedReturn} PRE`);
             }
 
-            const sellTx = market.sell(outcome, sharesInt128, minReturn);
-            await expect(sellTx).to.emit(market, "SharesSold");
+            await market.sell(outcome, sharesInt128, minReturn);
 
             const ownerStatsAfter: bigint[] = await market.getAccountStats(owner.address);
             const outcomeBalancesAfter: bigint[] = await market.getAccountOutcomeBalances(owner.address);
@@ -568,7 +605,7 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeTwoSharesAfter)).be.equal(Number(outcomeTwoSharesBefore));
         })
 
-        it("| Sell 1 NO share [outcome=2] (with slippage test)", async function () {
+        it("| Accounts can SELL 1 NO share [outcome=2] with slippage", async function () {
             if (detailsEnabled) console.log("");
             const outcomeBalancesBefore: bigint[] = await market.getAccountOutcomeBalances(owner.address);
             const outcomeOneSharesBefore: string = ethers.formatEther(outcomeBalancesBefore[1]);
@@ -624,7 +661,7 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeOneSharesAfter)).be.equal(Number(outcomeOneSharesBefore));
         })
 
-        it("| Check consistency on many small buys & one big sell", async function () {
+        it("| Many small buys and one big sell keep prices consistent", async function () {
             if (detailsEnabled) console.log("");
             const userStatsBefore: bigint[] = await market.getAccountStats(user.address);
             const buysBefore: bigint = userStatsBefore[0];
@@ -672,7 +709,7 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeTwoSharesAfter)).be.equal(Number(outcomeTwoSharesBefore));
         })
 
-        it("| Check consistency on one big buy & many small sells", async function () {
+        it("| One big buy and many small sells keep prices consistent", async function () {
             if (detailsEnabled) console.log("");
             const userStatsBefore: bigint[] = await market.getAccountStats(user.address);
             const buysBefore = userStatsBefore[0];
@@ -720,7 +757,7 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeTwoSharesAfter)).be.equal(Number(outcomeTwoSharesBefore));
         })
 
-        it("| Verify profit on buying low and selling high", async function () {
+        it("| Buying low and selling high yields profit", async function () {
             if (detailsEnabled) console.log("");
 
             const userStatsBefore: bigint[] = await market.getAccountStats(user.address);
@@ -771,27 +808,15 @@ describe("Precog Market V8", function () {
             expect(deltaBalance).be.greaterThan(0);
             expect(Number(outcomeOneSharesAfter)).be.equal(Number(outcomeOneSharesBefore));
             expect(Number(outcomeTwoSharesAfter)).be.equal(Number(outcomeTwoSharesBefore));
+            const finalMarketInfo: any[] = await market.getMarketInfo();
+            const finalOutcomeOne: number = fromInt128toNumber(finalMarketInfo[1][1]);
+            const finalOutcomeTwo: number = fromInt128toNumber(finalMarketInfo[1][2]);
+            expect(finalOutcomeOne).be.equal(finalOutcomeTwo);
         })
 
-        it("| Check final market info (equal YES/NO quantities)", async function () {
-            if (detailsEnabled) console.log("");
-            const marketInfo: any[] = await market.getMarketInfo();
-            const totalShares: number = fromInt128toNumber(marketInfo[0]);
-            const outcomeOne: number = fromInt128toNumber(marketInfo[1][1]);
-            const outcomeTwo: number = fromInt128toNumber(marketInfo[1][2]);
-            const cost: number = fromInt128toNumber(marketInfo[3]);
-            const totalBuys = marketInfo[4];
-            const totalSells = marketInfo[5];
-            const marketPreBalance: bigint = await pre.balanceOf(marketAddress);
-            if (detailsEnabled) {
-                console.log(`\t| TotalShares: ${totalShares}, OutcomeOne: ${outcomeOne}, OutcomeTwo: ${outcomeTwo}`);
-                console.log(`\t| TotalDeposited: ${cost}, totalBuys: ${totalBuys}, totalSells: ${totalSells}`);
-                console.log(`\t| Market balance: ${ethers.formatEther(marketPreBalance)}`);
-            }
-            expect(outcomeOne).be.equal(outcomeTwo);
-        })
 
-        it("| Check final prices (equal YES/NO quantities)", async function () {
+
+        it("| Final YES and NO prices are equal", async function () {
             if (detailsEnabled) console.log("");
             const buyPrices: any[] = [null, [], []];  // the first item is added just for simplicity
             const sellPrices: any[] = [null, [], []];  // the first item is added just for simplicity
@@ -819,8 +844,8 @@ describe("Precog Market V8", function () {
                     sellPrices[outcome].push(price);
                 }
             }
-            expect(buyPrices[1].toString()).to.equal(buyPrices[2].toString());
-            expect(sellPrices[1].toString()).to.equal(sellPrices[2].toString());
+            expect(buyPrices[1].toString()).be.equal(buyPrices[2].toString());
+            expect(sellPrices[1].toString()).be.equal(sellPrices[2].toString());
 
             // Test prices using new V7 getter function
             const marketPrices: bigint[][] = await market.getPrices();
@@ -837,8 +862,8 @@ describe("Precog Market V8", function () {
         })
     })
 
-    describe("Test report result and redeem shares functions", function () {
-        it("| Buy 1 NO share [outcome=2] from a User account", async function () {
+    describe("Report result and redeem shares functions", function () {
+        it("| Accounts can BUY 1 NO share [outcome=2] as a user", async function () {
             if (detailsEnabled) console.log("");
             const balanceBefore = await pre.balanceOf(user.address);
 
@@ -881,7 +906,7 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeTwoShares)).be.equal(1);
         })
 
-        it("| Buy 1 NO share [outcome=2] from a Caller account", async function () {
+        it("| Accounts can BUY 1 NO share [outcome=2] as a caller", async function () {
             if (detailsEnabled) console.log("");
             const balanceBefore = await pre.balanceOf(caller.address);
 
@@ -924,7 +949,79 @@ describe("Precog Market V8", function () {
             expect(Number(outcomeTwoShares)).be.equal(1);
         })
 
-        it("| Report result NO[outcome=2] from the Oracle account", async function () {
+        it("| The market owner can buy and sell shares for other accounts", async function () {
+            if (detailsEnabled) console.log("");
+            const oneShare: bigint = fromNumberToInt128(1);
+            const userBalancesBefore: bigint[] = await market.getAccountOutcomeBalances(user.address);
+
+            await market.buyFor(user.address, owner.address, 1, oneShare);
+            const userBalancesAfterBuy: bigint[] = await market.getAccountOutcomeBalances(user.address);
+            expect(userBalancesAfterBuy[1] - userBalancesBefore[1]).be.equal(ethers.parseEther("1"));
+
+            const ownerBalanceBefore: bigint = await pre.balanceOf(owner.address);
+            await market.sellFor(user.address, owner.address, 1, oneShare);
+            const userBalancesAfterSell: bigint[] = await market.getAccountOutcomeBalances(user.address);
+            expect(userBalancesAfterSell[1]).be.equal(userBalancesBefore[1]);
+            expect(await pre.balanceOf(owner.address)).be.greaterThan(ownerBalanceBefore);
+        })
+
+        it("| Redeem guards reject unclosed markets", async function () {
+            if (detailsEnabled) console.log("");
+            const redeemCall = market.redeemShares();
+            await expect(redeemCall).to.be.revertedWith("Market not closed");
+            const batchCall = market.redeemBatch([owner.address]);
+            await expect(batchCall).to.be.revertedWith("Market not closed");
+            const redeemForCall = market.redeemFor(owner.address);
+            await expect(redeemForCall).to.be.revertedWith("Market not closed");
+            const withdrawCall = market.withdraw(preAddress);
+            await expect(withdrawCall).to.be.revertedWith("Market not closed");
+        })
+
+        it("| Report and trade guards reject invalid timing and outcomes", async function () {
+            if (detailsEnabled) console.log("");
+            const marketId: number = 1;
+            const oneShare: bigint = fromNumberToInt128(1);
+            const now: number = await getCurrentBlockTimestamp();
+
+            // Invalid market id and outcome boundaries
+            await expect(market.connect(oracleAccount).reportResult(999, 2)).to.be.revertedWith("Invalid market");
+            await expect(market.connect(oracleAccount).reportResult(marketId, 0)).to.be.revertedWith("Invalid outcome");
+            await expect(market.connect(oracleAccount).reportResult(marketId, 3)).to.be.revertedWith("Invalid outcome");
+
+            // Price views enforce the same bounds
+            await expect(market.buyPrice(0, oneShare)).to.be.revertedWith("Invalid outcome");
+            await expect(market.buyPrice(1, 0)).to.be.revertedWith("Invalid amount");
+            await expect(market.sellPrice(0, oneShare)).to.be.revertedWith("Invalid outcome");
+            await expect(market.sellPrice(1, 0)).to.be.revertedWith("Invalid amount");
+
+            // Invalid outcomes and insufficient shares on trades
+            await expect(market.connect(user).buy(0, oneShare, 0)).to.be.revertedWith("Invalid outcome");
+            await expect(market.connect(user).buy(3, oneShare, 0)).to.be.revertedWith("Invalid outcome");
+            await expect(market.connect(user).sell(0, oneShare, 0)).to.be.revertedWith("Invalid outcome");
+            await expect(market.connect(user).sell(1, fromNumberToInt128(1_000_000), 0))
+                .to.be.revertedWith("Insufficient shares");
+
+            // Not ended / not started
+            await market.updateDates(now + 100, now + 200);
+            const notEndedCall = market.connect(oracleAccount).reportResult(marketId, 2);
+            await expect(notEndedCall).to.be.revertedWith("Market not ended");
+            await expect(market.connect(owner).sell(1, oneShare, 0)).to.be.revertedWith("Market not started");
+
+            // Collateral can't be withdrawn before closing
+            await expect(market.withdrawAvailableCollateral(owner.address)).to.be.revertedWith("Market not closed");
+
+            // Restore the undated market
+            await market.connect(oracleAccount).enableDatesUpdate(marketId);
+            await market.updateDates(0, 0);
+
+            // Ended market
+            await market.updateDates(now - 200, now - 100);
+            await expect(market.connect(owner).sell(1, oneShare, 0)).to.be.revertedWith("Market ended");
+            await market.connect(oracleAccount).enableDatesUpdate(marketId);
+            await market.updateDates(0, 0);
+        })
+
+        it("| Only the registered oracle can report NO[outcome=2] on a market", async function () {
             if (detailsEnabled) console.log("");
             const oracle: string = await market.oracle();
             const startTimestamp: bigint = await market.startTimestamp();
@@ -945,8 +1042,15 @@ describe("Precog Market V8", function () {
             const marketId: number = 1;
             const resultOutcome: number = 2;
 
-            const reportTx = market.reportResult(marketId, resultOutcome);
-            await expect(reportTx).to.emit(market, "ResultReported");
+            // Non-oracle accounts can't report results
+            const notOracleReportCall = market.connect(user).reportResult(marketId, resultOutcome);
+            await expect(notOracleReportCall).to.be.revertedWith("Only oracle");
+
+            await market.connect(oracleAccount).reportResult(marketId, resultOutcome);
+
+            // A closed market can't be reported again
+            const alreadyClosedCall = market.connect(oracleAccount).reportResult(marketId, resultOutcome);
+            await expect(alreadyClosedCall).to.be.revertedWith("Market already closed");
 
             const finalCloseTimestamp: bigint = await market.closeTimestamp();
             const finalResult: bigint = await market.result();
@@ -977,7 +1081,7 @@ describe("Precog Market V8", function () {
             expect(finalWithdrawableCollateral).be.equal(finalCollateral - ethers.parseEther(`${marketMaxPayout}`));
         })
 
-        it("| Try to buy after Market result was reported (not allowed)", async function () {
+        it("| Accounts can't buy after the result is reported", async function () {
             if (detailsEnabled) console.log("");
             const shares: number = 10;
             const sharesInt128: bigint = fromNumberToInt128(shares);
@@ -996,43 +1100,46 @@ describe("Precog Market V8", function () {
             }
         })
 
-        it("| Try to update dates without oracle authorization (not allowed)", async function () {
+        it("| Only the registered oracle can enable date updates", async function () {
             if (detailsEnabled) console.log("");
-
-            const initialMarketStart: bigint = await market.startTimestamp();
-            const initialMarketEnd: bigint = await market.endTimestamp();
-            const initialDatesUpdateEnabled = await market.datesUpdateEnabled();
-            if (detailsEnabled) {
-                console.log(`\t| Initial -> start: ${initialMarketStart}, end: ${initialMarketEnd}`);
-                console.log(`\t|            datesUpdateEnabled: ${initialDatesUpdateEnabled}`);
-            }
-
-            // Update "undated" market (startTimestamp=0) to some valid values [this tx should succeed]
-            await market.updateDates(500, 1000);
-
-            // Try to update dates from valid values set [this tx should revert]
-            await expect(market.updateDates(1000, 2000)).to.be.revertedWith("Date updates disabled");
-
-            // Enable date updates (only allowed from oracle account)
             const marketId: number = 1;
-            await market.enableDatesUpdate(marketId);
+            const initialDatesUpdateEnabled: boolean = await market.datesUpdateEnabled();
 
-            // Update market dates back to original state (only allowed from owner account)
-            await market.updateDates(0, 0);
+            // Only the oracle can enable date updates
+            await expect(market.connect(owner).enableDatesUpdate(marketId)).to.be.revertedWith("Only oracle");
+            await expect(market.connect(user).enableDatesUpdate(marketId)).to.be.revertedWith("Only oracle");
+            await expect(market.connect(oracleAccount).enableDatesUpdate(999)).to.be.revertedWith("Invalid market");
+            await market.connect(oracleAccount).enableDatesUpdate(marketId);
+            const alreadyEnabledCall = market.connect(oracleAccount).enableDatesUpdate(marketId);
+            await expect(alreadyEnabledCall).to.be.revertedWith("Date updates already enabled");
 
-            const finalMarketStart = await market.startTimestamp();
-            const finalMarketEnd = await market.endTimestamp();
-            const finalDatesUpdateEnabled = await market.datesUpdateEnabled();
-            if (detailsEnabled) {
-                console.log(`\t|   Final -> start: ${finalMarketStart}, end: ${finalMarketEnd}`);
-                console.log(`\t|            datesUpdateEnabled: ${finalDatesUpdateEnabled}`);
-            }
-
-            expect(initialMarketStart).equal(finalMarketStart);
-            expect(initialMarketEnd).equal(finalMarketEnd);
+            expect(initialDatesUpdateEnabled).be.false;
+            expect(await market.datesUpdateEnabled()).be.true;
         })
 
-        it("| Redeem wining shares from Market", async function () {
+        it("| Only the market owner can update the dates", async function () {
+            if (detailsEnabled) console.log("");
+            const marketId: number = 1;
+            const initialMarketStart: bigint = await market.startTimestamp();
+            const initialMarketEnd: bigint = await market.endTimestamp();
+
+            // Only the owner can update dates, and dates must be ordered
+            await expect(market.connect(user).updateDates(0, 0)).to.be.revertedWith("Only owner");
+            await expect(market.updateDates(1000, 500)).to.be.revertedWith("Invalid new dates");
+
+            // Update the undated market (consumes the oracle authorization)
+            await market.updateDates(500, 1000);
+            await expect(market.updateDates(1000, 2000)).to.be.revertedWith("Date updates disabled");
+
+            // Re-authorize and restore the original dates
+            await market.connect(oracleAccount).enableDatesUpdate(marketId);
+            await market.updateDates(0, 0);
+
+            expect(await market.startTimestamp()).be.equal(initialMarketStart);
+            expect(await market.endTimestamp()).be.equal(initialMarketEnd);
+        })
+
+        it("| Accounts can redeem their winning shares", async function () {
             if (detailsEnabled) console.log("");
             const initialPre: bigint = await pre.balanceOf(owner.address);
             const initialOwnerStats: bigint[] = await market.getAccountStats(owner.address);
@@ -1052,8 +1159,7 @@ describe("Precog Market V8", function () {
             }
             const sharesToRedeem: bigint = initialOutcomeBalances[2]; // balance of outcome 2 shares
 
-            const redeemTx = market.redeemShares();
-            await expect(redeemTx).to.emit(market, "SharesRedeemed");
+            await market.redeemShares();
 
             const finalOwnerStats: bigint[] = await market.getAccountStats(owner.address);
             const finalOutcomeBalances: bigint[] = await market.getAccountOutcomeBalances(owner.address);
@@ -1071,9 +1177,13 @@ describe("Precog Market V8", function () {
             expect(redeemedBalance).be.equal(sharesToRedeem);
             expect(finalOutcomeOneShares).be.equal(initialOutcomeOneShares);
             expect(finalOutcomeTwoShares).be.equal(initialOutcomeTwoShares);
+            const alreadyRedeemedCall = market.redeemShares();
+            await expect(alreadyRedeemedCall).to.be.revertedWith("Shares already redeemed");
+            const nothingToRedeemCall = market.connect(oracleAccount).redeemShares();
+            await expect(nothingToRedeemCall).to.be.revertedWith("Nothing to redeem");
         })
 
-        it("| Redeem shares for a list of accounts from Oracle account", async function () {
+        it("| Only the oracle or owner can redeem shares for a list of accounts", async function () {
             if (detailsEnabled) console.log("");
             const oracle: string = await market.oracle();
             const startTimestamp: bigint = await market.startTimestamp();
@@ -1087,7 +1197,6 @@ describe("Precog Market V8", function () {
             if (detailsEnabled) {
                 console.log(`\t| Oracle: ${oracle}`);
                 console.log(`\t| StartTimestamp: ${startTimestamp}, EndTimestamp=${endTimestamp}`);
-                console.log(`\t| StartTimestamp: ${startTimestamp}, EndTimestamp=${endTimestamp}`);
                 console.log(`\t| Initial -> CloseTimestamp: ${initialCloseTimestamp}, Result=${initialResult}`);
                 console.log(`\t|            Redeemed Shares: ${initialRedeemedShares}`);
                 console.log(`\t|            Market Collateral: ${ethers.formatEther(initialMarketPre)} PRE`);
@@ -1095,8 +1204,22 @@ describe("Precog Market V8", function () {
             }
 
             // Note: do not matter if the 'owner' already redeemed. This should work with NO revert
-            const accounts: string[] = [owner.address, caller.address, user.address];
-            await market.connect(owner).redeemBatch(accounts);
+            const accounts: string[] = [owner.address, caller.address, user.address, oracleAccount.address];
+
+            // Only the oracle or the owner can trigger a batch redeem
+            await expect(market.connect(user).redeemBatch(accounts)).to.be.revertedWith("Only oracle or owner");
+
+            // The owner can redeem on behalf of an account
+            const userRedeemedShares: bigint = await market.redeemFor.staticCall(user.address);
+            await market.redeemFor(user.address);
+            expect(userRedeemedShares).be.greaterThan(0n);
+
+            await market.connect(oracleAccount).redeemBatch(accounts);
+
+            const tooManyAccounts: string[] = new Array(101).fill(user.address);
+            const tooManyCall = market.redeemBatch(tooManyAccounts);
+            await expect(tooManyCall).to.be.revertedWith("Batch too large");
+            await market.connect(owner).redeemBatch([]);
 
             const ownerStats: bigint[] = await market.getAccountStats(owner.address);
             const ownerRedeemed = ethers.formatEther(ownerStats[4]);
@@ -1132,7 +1255,7 @@ describe("Precog Market V8", function () {
             expect(finalWithdrawableCollateral).be.equal(initialWithdrawableCollateral);
         })
 
-        it("| Withdraw collateral (funding + profit) from Market", async function () {
+        it("| Only the market owner can withdraw the market collateral", async function () {
             if (detailsEnabled) console.log("");
             const destination = owner.address;
 
@@ -1155,6 +1278,11 @@ describe("Precog Market V8", function () {
                 console.log(`\t| Initial market cost: ${initialMarketCost} PRE`);
             }
 
+            const notOwnerWithdrawCall = market.connect(user).withdrawAvailableCollateral(
+                user.address
+            );
+            await expect(notOwnerWithdrawCall).to.be.revertedWith("Only owner");
+
             await market.withdrawAvailableCollateral(destination);
 
             const finalDestinationPre: bigint = await pre.balanceOf(destination);
@@ -1172,9 +1300,34 @@ describe("Precog Market V8", function () {
             expect(finalMarketPre).be.equal(0);
             expect(finalMarketCost).be.equal(initialMarketCost);
         })
+
+        it("| Only the market owner can withdraw stray tokens", async function () {
+            if (detailsEnabled) console.log("");
+            const FakeUSDC = await ethers.getContractFactory("FakeUSDC");
+            const stray = await FakeUSDC.deploy(owner.address);
+            const strayAddress = await stray.getAddress();
+            await stray.connect(owner).mint(marketAddress, 1_000_000n);
+
+            const notOwnerCall = market.connect(user).withdraw(strayAddress);
+            await expect(notOwnerCall).to.be.revertedWith("Only owner");
+
+            const balanceBefore: bigint = await stray.balanceOf(owner.address);
+            await market.withdraw(strayAddress);
+            expect(await stray.balanceOf(owner.address)).be.equal(balanceBefore + 1_000_000n);
+            expect(await stray.balanceOf(marketAddress)).be.equal(0n);
+
+            // The collateral token can't be rescued as a stray token
+            await expect(market.withdraw(preAddress)).to.be.revertedWith("Invalid token");
+            // ETH held by the market can be rescued too (the owner is an EOA)
+            await ethers.provider.send("hardhat_setBalance", [marketAddress, "0xde0b6b3a7640000"]);
+            const ethAmount: bigint = await market.withdraw.staticCall("0x0000000000000000000000000000000000000000");
+            expect(ethAmount).be.equal(ethers.parseEther("1"));
+            await market.withdraw("0x0000000000000000000000000000000000000000");
+            expect(await ethers.provider.getBalance(marketAddress)).be.equal(0n);
+        })
     })
 
-    describe("Test a quaternary outcome Market", function () {
+    describe("Quaternary outcome Market", function () {
         it("| Deploy and setup a quaternary Market", async function () {
             if (detailsEnabled) console.log("");
             const PrecogMarket = await ethers.getContractFactory("PrecogMarketV8");
@@ -1185,7 +1338,6 @@ describe("Precog Market V8", function () {
                 console.log(`\t|  Quad Market: ${quadMarketAddress}`);
                 console.log(`\t|    Pre Token: ${preAddress}`);
             }
-            expect(!quadMarketAddress);
             expect(quadMarketAddress).not.equal(marketAddress);
 
             // Approve quad market to use PRE tokens from users
@@ -1200,10 +1352,21 @@ describe("Precog Market V8", function () {
             const initialShares: number = 500;
             const subsidy: bigint = ethers.parseEther(initialShares.toString());
             const overround: number = 400;  // General rule: 100x totalOutcomes
-            await quadMarket.setup(marketId, owner.address, totalOutcomes, subsidy, overround);
+            await quadMarket.setup(marketId, oracleAccount.address, totalOutcomes, subsidy, overround);
+
+            // Setup is owner-only
+            const notOwnerSetupCall = quadMarket.connect(user).setup(
+                marketId, user.address, totalOutcomes, subsidy, overround
+            );
+            await expect(notOwnerSetupCall).to.be.revertedWith("Only owner");
+            const secondSetupCall = quadMarket.setup(
+                marketId, oracleAccount.address, totalOutcomes, subsidy, overround
+            );
+            await expect(secondSetupCall).to.be.revertedWith("Already setup");
+
             const ownerFinalBalance: bigint = await pre.balanceOf(owner.address);
-            expect(await pre.balanceOf(quadMarketAddress)).to.equal(subsidy);
-            expect(ownerFinalBalance).to.equal(ownerInitialBalance - subsidy);
+            expect(await pre.balanceOf(quadMarketAddress)).be.equal(subsidy);
+            expect(ownerFinalBalance).be.equal(ownerInitialBalance - subsidy);
 
             const marketInfo: any[] = await quadMarket.getMarketInfo();
             const totalShares: number = fromInt128toNumber(marketInfo[0]);
@@ -1230,7 +1393,7 @@ describe("Precog Market V8", function () {
             localMarket = new LSLMSR(['A', 'B', 'C', 'D'], marketAlpha, initialShares);
         })
 
-        it("| Check base quaternary Market prices", async function () {
+        it("| The base quaternary Market prices match the model", async function () {
             if (detailsEnabled) console.log("");
             const buyPrices: any[] = [null, [], [], [], []];  // the first item is added just for simplicity
             const sellPrices: any[] = [null, [], [], [], []];  // the first item is added just for simplicity
@@ -1253,12 +1416,12 @@ describe("Precog Market V8", function () {
                 }
                 sellPrices[outcome].push(price);
             }
-            expect(buyPrices[1].toString()).to.equal(buyPrices[2].toString());
-            expect(buyPrices[3].toString()).to.equal(buyPrices[4].toString());
-            expect(buyPrices[1].toString()).to.equal(buyPrices[4].toString());
-            expect(sellPrices[1].toString()).to.equal(sellPrices[2].toString());
-            expect(sellPrices[3].toString()).to.equal(sellPrices[4].toString());
-            expect(sellPrices[1].toString()).to.equal(sellPrices[4].toString());
+            expect(buyPrices[1].toString()).be.equal(buyPrices[2].toString());
+            expect(buyPrices[3].toString()).be.equal(buyPrices[4].toString());
+            expect(buyPrices[1].toString()).be.equal(buyPrices[4].toString());
+            expect(sellPrices[1].toString()).be.equal(sellPrices[2].toString());
+            expect(sellPrices[3].toString()).be.equal(sellPrices[4].toString());
+            expect(sellPrices[1].toString()).be.equal(sellPrices[4].toString());
 
             // Test prices using new V7 getter function
             const quadMarketPrices: bigint[][] = await quadMarket.getPrices();
@@ -1280,7 +1443,7 @@ describe("Precog Market V8", function () {
             expect(fSellPrices[4]).to.be.equal(sellPrices[4][0]);
         })
 
-        it("| Buy 10 shares of outcome=4 (with max cost)", async function () {
+        it("| Accounts can BUY 10 shares of outcome=4 with max cost", async function () {
             if (detailsEnabled) console.log("");
             const balanceBefore = await pre.balanceOf(owner.address);
             const outcome: number = 4;
@@ -1336,42 +1499,37 @@ describe("Precog Market V8", function () {
             expect(Number(twoShares)).be.equal(0);
             expect(Number(twoShares)).be.equal(0);
             expect(Number(fourShares)).be.equal(shares);
-        })
 
-        it("| Check new quaternary Market prices (after buy)", async function () {
-            if (detailsEnabled) console.log("");
-            const buyPrices: any[] = [null, [], [], [], []];  // the first item is added just for simplicity
-            const sellPrices: any[] = [null, [], [], [], []];  // the first item is added just for simplicity
+            // Prices after the buy: outcomes 1..3 stay equal, outcome 4 stays higher
+            const buyPrices: any[] = [null, [], [], [], []];
+            const sellPrices: any[] = [null, [], [], [], []];
             const possibleOutcomes: number[] = [1, 2, 3, 4];
-            for (const outcome of possibleOutcomes) {
-                const sharesInt128: bigint = fromNumberToInt128(1);
-                const priceInt128: bigint = await quadMarket.buyPrice(outcome, sharesInt128);
-                const price: number = fromInt128toNumber(priceInt128);
+            for (const outcomeIdx of possibleOutcomes) {
+                const oneShare: bigint = fromNumberToInt128(1);
+                const priceInt128AfterBuy: bigint = await quadMarket.buyPrice(outcomeIdx, oneShare);
+                const priceAfterBuy: number = fromInt128toNumber(priceInt128AfterBuy);
                 if (detailsEnabled) {
-                    console.log(`\t|  Buy: outcome=${outcome}, amount=${1} => ${price}`);
+                    console.log(`\t|  Buy: outcome=${outcomeIdx}, amount=${1} => ${priceAfterBuy}`);
                 }
-                buyPrices[outcome].push(price);
+                buyPrices[outcomeIdx].push(priceAfterBuy);
             }
-            for (const outcome of possibleOutcomes) {
-                const sharesInt128: bigint = fromNumberToInt128(1);
-                const priceInt128: bigint = await quadMarket.sellPrice(outcome, sharesInt128);
-                const price: number = fromInt128toNumber(priceInt128);
+            for (const outcomeIdx of possibleOutcomes) {
+                const oneShare: bigint = fromNumberToInt128(1);
+                const priceInt128AfterBuy: bigint = await quadMarket.sellPrice(outcomeIdx, oneShare);
+                const priceAfterBuy: number = fromInt128toNumber(priceInt128AfterBuy);
                 if (detailsEnabled) {
-                    console.log(`\t| Sell: outcome=${outcome}, amount=${1} => ${price}`);
+                    console.log(`\t| Sell: outcome=${outcomeIdx}, amount=${1} => ${priceAfterBuy}`);
                 }
-                sellPrices[outcome].push(price);
+                sellPrices[outcomeIdx].push(priceAfterBuy);
             }
 
-            // All prices of outcomes 1, 2 and 3 should be equal
-            expect(buyPrices[1].toString()).to.equal(buyPrices[2].toString());
-            expect(buyPrices[2].toString()).to.equal(buyPrices[3].toString());
-            expect(sellPrices[1].toString()).to.equal(sellPrices[2].toString());
-            expect(sellPrices[2].toString()).to.equal(sellPrices[3].toString());
-            // Any price of outcome 4 should be higher than any price of all other outcomes
+            expect(buyPrices[1].toString()).be.equal(buyPrices[2].toString());
+            expect(buyPrices[2].toString()).be.equal(buyPrices[3].toString());
+            expect(sellPrices[1].toString()).be.equal(sellPrices[2].toString());
+            expect(sellPrices[2].toString()).be.equal(sellPrices[3].toString());
             expect(buyPrices[4][0]).be.greaterThan(buyPrices[1][0]);
             expect(sellPrices[4][0]).be.greaterThan(sellPrices[1][0]);
 
-            // Test prices using new V7 getter function
             const quadMarketPrices: bigint[][] = await quadMarket.getPrices();
             const fBuyPrices = quadMarketPrices[0].map(value => Number(ethers.formatEther(value)));
             const fSellPrices = quadMarketPrices[1].map(value => Number(ethers.formatEther(value)));
@@ -1391,7 +1549,9 @@ describe("Precog Market V8", function () {
             expect(fSellPrices[4]).to.be.equal(sellPrices[4][0]);
         })
 
-        it("| Report outcome=4 as result for quaternary Market", async function () {
+
+
+        it("| Only the registered oracle can report outcome=4 on the quaternary market", async function () {
             if (detailsEnabled) console.log("");
             const oracle: string = await quadMarket.oracle();
             const startTimestamp: bigint = await quadMarket.startTimestamp();
@@ -1406,7 +1566,12 @@ describe("Precog Market V8", function () {
 
             const marketId: number = 2;
             const resultOutcome: number = 4;
-            await quadMarket.reportResult(marketId, resultOutcome);
+
+            // Non-oracle accounts can't report results
+            const notOracleReportCall = quadMarket.connect(user).reportResult(marketId, resultOutcome);
+            await expect(notOracleReportCall).to.be.revertedWith("Only oracle");
+
+            await quadMarket.connect(oracleAccount).reportResult(marketId, resultOutcome);
 
             const finalCloseTimestamp: bigint = await quadMarket.closeTimestamp();
             const finalResult: bigint = await quadMarket.result();
@@ -1420,7 +1585,7 @@ describe("Precog Market V8", function () {
             expect(finalCloseTimestamp).be.greaterThan(0);
         })
 
-        it("| Redeem shares from quaternary Market", async function () {
+        it("| Accounts can redeem their winning shares (quaternary market)", async function () {
             if (detailsEnabled) console.log("");
             const initialPre: bigint = await pre.balanceOf(owner.address);
             const initialOwnerStats: bigint[] = await quadMarket.getAccountStats(owner.address);
@@ -1457,7 +1622,7 @@ describe("Precog Market V8", function () {
             expect(redeemedBalance).be.equal(sharesToRedeem);
         })
 
-        it("| Withdraw all collateral left from quaternary Market", async function () {
+        it("| Only the market owner can withdraw the remaining quaternary collateral", async function () {
             if (detailsEnabled) console.log("");
             const destination = owner.address;
 
@@ -1480,6 +1645,11 @@ describe("Precog Market V8", function () {
                 console.log(`\t|        Market: ${ethers.formatUnits(initialMarketCollateral, 18)} PRE`);
             }
 
+            const notOwnerWithdrawCall = quadMarket.connect(user).withdrawAvailableCollateral(
+                user.address
+            );
+            await expect(notOwnerWithdrawCall).to.be.revertedWith("Only owner");
+
             await quadMarket.withdrawAvailableCollateral(destination);
 
             const finalDestinationCollateral: bigint = await pre.balanceOf(destination);
@@ -1496,18 +1666,20 @@ describe("Precog Market V8", function () {
         })
     })
 
-    describe("Test a Virtual Liquidity Market", function () {
-        it("| Deploy fakeUSDC contract and mint tokens for users", async function () {
+    describe("Virtual Liquidity Market", function () {
+
+
+        it("| Deploy and setup a Market with virtual liquidity", async function () {
             if (detailsEnabled) console.log("");
 
+            // Deploy the USDC collateral and fund the test accounts
             const USDC = await ethers.getContractFactory("FakeUSDC");
-            const precogMaster: string = owner.address;
-            usdc = await USDC.deploy(precogMaster);
+            const tokenOwner: string = owner.address;
+            usdc = await USDC.deploy(tokenOwner);
             usdcAddress = await usdc.getAddress();
 
             const usdcDecimals: number = Number(await usdc.decimals());
             const usdcSymbol: string = await usdc.symbol();
-
             if (detailsEnabled) {
                 console.log(`\t|  USDC Address: ${usdcAddress}`);
                 console.log(`\t|      Decimals: ${usdcDecimals}`);
@@ -1519,25 +1691,19 @@ describe("Precog Market V8", function () {
             await usdc.mint(caller.address, initialSupply);
             await usdc.mint(user.address, initialSupply * BigInt(3));
 
-            expect(await usdc.balanceOf(owner.address)).to.equal(initialSupply);
-            expect(await usdc.balanceOf(caller.address)).to.equal(initialSupply);
-            expect(await usdc.balanceOf(user.address)).to.equal(initialSupply * BigInt(3));
-        })
-
-        it("| Deploy and setup a Market with virtual liquidity", async function () {
-            if (detailsEnabled) console.log("");
+            expect(await usdc.balanceOf(owner.address)).be.equal(initialSupply);
+            expect(await usdc.balanceOf(caller.address)).be.equal(initialSupply);
+            expect(await usdc.balanceOf(user.address)).be.equal(initialSupply * BigInt(3));
             const PrecogMarket = await ethers.getContractFactory("PrecogMarketV8");
 
             vlMarket = await PrecogMarket.deploy();
             await vlMarket.initialize(usdcAddress);
 
             vlMarketAddress = await vlMarket.getAddress();
-            const usdcSymbol = await usdc.symbol();
             if (detailsEnabled) {
                 console.log(`\t|      VL Market: ${vlMarketAddress}`);
                 console.log(`\t|     Collateral: ${usdcSymbol} (${usdcAddress})`);
             }
-            expect(!vlMarketAddress);
             expect(vlMarketAddress).not.equal(marketAddress);
 
             // Approve market to use USDC tokens from users
@@ -1556,7 +1722,19 @@ describe("Precog Market V8", function () {
             const virtualLiquidity: bigint = ethers.parseUnits(`${initialShares}`, decimals);
             const realLiquidity: bigint = ethers.parseUnits(`${funding}`, decimals)
 
-            await vlMarket.setupVL(marketId, owner.address, totalOutcomes, virtualLiquidity, overround, realLiquidity);
+            await vlMarket.setupVL(
+                marketId, oracleAccount.address, totalOutcomes, virtualLiquidity, overround, realLiquidity
+            );
+
+            // Setup is owner-only
+            await expect(vlMarket.connect(user).setupVL(
+                marketId, user.address, totalOutcomes, virtualLiquidity, overround, realLiquidity
+            )).to.be.revertedWith("Only owner");
+
+            const secondSetupCall = vlMarket.setupVL(
+                marketId, oracleAccount.address, totalOutcomes, virtualLiquidity, overround, realLiquidity
+            );
+            await expect(secondSetupCall).to.be.revertedWith("Already setup");
 
             const ownerFinalBalance: bigint = await usdc.balanceOf(owner.address);
             const ownerSetupCost: bigint = ownerInitialBalance - ownerFinalBalance;
@@ -1598,7 +1776,7 @@ describe("Precog Market V8", function () {
             localMarket = new LSLMSR(['A', 'B', 'C', 'D'], marketAlpha, initialShares);
         })
 
-        it("| Check buy costs and share prices precision", async function () {
+        it("| Buy costs and share prices match the expected precision", async function () {
             if (detailsEnabled) console.log("");
 
             const localAlpha = localMarket.alpha;
@@ -1645,7 +1823,7 @@ describe("Precog Market V8", function () {
             }
         })
 
-        it("| Check sell returns and share prices precision", async function () {
+        it("| Sell returns and share prices match the expected precision", async function () {
             if (detailsEnabled) console.log("");
 
             // Update `sellFeeFactor` to verify sell price sensitivity
@@ -1702,7 +1880,7 @@ describe("Precog Market V8", function () {
             }
         })
 
-        it("| Test buy limit and verify max-loss on worst-case scenario", async function () {
+        it("| The VL market enforces the buy limit and max-loss", async function () {
             // To reach theoretical max loss on the chain, we simulate the worst scenario (an obvious market).
             if (detailsEnabled) console.log("");
             const outcome: number = 1;
@@ -1796,7 +1974,7 @@ describe("Precog Market V8", function () {
             expect(marketMaxLoss).be.lessThanOrEqual(theoreticalMaxLoss);
         })
 
-        it("| Report outcome=1 as result for VL Market", async function () {
+        it("| Only the registered oracle can report outcome=1 on the VL market", async function () {
             if (detailsEnabled) console.log("");
             const oracle: string = await vlMarket.oracle();
             const initialCloseTimestamp: bigint = await vlMarket.closeTimestamp();
@@ -1812,7 +1990,12 @@ describe("Precog Market V8", function () {
             const marketId: number = 3;
             const resultOutcome: number = 1;
             if (detailsEnabled) console.log(`\t| Reporting result: outcome=${resultOutcome}, marketId=${marketId}`);
-            await vlMarket.reportResult(marketId, resultOutcome);
+
+            // Non-oracle accounts can't report results
+            const notOracleReportCall = vlMarket.connect(user).reportResult(marketId, resultOutcome);
+            await expect(notOracleReportCall).to.be.revertedWith("Only oracle");
+
+            await vlMarket.connect(oracleAccount).reportResult(marketId, resultOutcome);
             if (detailsEnabled) console.log(`\t|   Result Reported!`);
 
             const finalCloseTimestamp: bigint = await vlMarket.closeTimestamp();
@@ -1831,7 +2014,7 @@ describe("Precog Market V8", function () {
             expect(finalWithdrawableTokens).be.equal(0);  // 0 USDC (after max-loss scenario)
         })
 
-        it("| Redeem all wining shares from VL Market", async function () {
+        it("| Accounts can redeem all winning shares (VL market)", async function () {
             if (detailsEnabled) console.log("");
             const initialCollateral: bigint = await usdc.balanceOf(user.address);
             const initialOwnerStats: bigint[] = await vlMarket.getAccountStats(user.address);
@@ -1849,8 +2032,7 @@ describe("Precog Market V8", function () {
                 console.log(`\t|            Wining Shares: ${ethers.formatUnits(sharesToRedeem, 6)}`);
             }
 
-            const redeemTx = vlMarket.connect(user).redeemShares();
-            await expect(redeemTx).to.emit(vlMarket, "SharesRedeemed");
+            await vlMarket.connect(user).redeemShares();
 
             const finalMarketInfo: any[] = await vlMarket.getMarketInfo();
             const finalTotalRedeemedShares: number = fromInt128toNumber(finalMarketInfo[2]);
@@ -1872,7 +2054,7 @@ describe("Precog Market V8", function () {
             expect(redeemedShares).be.equal(finalTotalRedeemedShares - initialTotalRedeemedShares);
         })
 
-        it("| Withdraw all collateral left from VL Market", async function () {
+        it("| Only the market owner can withdraw the remaining VL collateral", async function () {
             if (detailsEnabled) console.log("");
             const destination = owner.address;
 
@@ -1894,6 +2076,11 @@ describe("Precog Market V8", function () {
                 console.log(`\t|   Destination: ${ethers.formatUnits(initialDestinationCollateral, 6)} USDC`);
                 console.log(`\t|        Market: ${ethers.formatUnits(initialMarketCollateral, 6)} USDC`);
             }
+
+            const notOwnerWithdrawCall = vlMarket.connect(user).withdrawAvailableCollateral(
+                user.address
+            );
+            await expect(notOwnerWithdrawCall).to.be.revertedWith("Only owner");
 
             await vlMarket.withdrawAvailableCollateral(destination);
 

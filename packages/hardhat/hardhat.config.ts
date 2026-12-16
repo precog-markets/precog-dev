@@ -50,6 +50,20 @@ const config: HardhatUserConfig = {
         },
       },
     ],
+    overrides: {
+      "contracts/PrecogMasterV8M.sol": {
+        version: "0.7.6",
+        settings: {
+          metadata: {
+            useLiteralContent: true
+          },
+          optimizer: {
+            enabled: true,
+            runs: 300,
+          },
+        },
+      },
+    },
   },
   defaultNetwork: "localhost",
   namedAccounts: {
@@ -61,12 +75,12 @@ const config: HardhatUserConfig = {
     // View the networks that are pre-configured.
     // If the network you are looking for is not here you can add new network settings
     hardhat: {
-      // allowUnlimitedContractSize: true,
+      allowUnlimitedContractSize: false,
       forking: {
-        // url: `https://eth-mainnet.g.alchemy.com/v2/${providerApiKey}`,  // ETH Mainnet
-        // blockNumber: 24_000_000,  // ETH Mainnet fork
-        url: `https://arb-mainnet.g.alchemy.com/v2/${providerApiKey}`,  // Arbitrum Mainnet
-        blockNumber: 469_000_000,  // Arbitrum Mainnet fork block
+        url: `https://eth-mainnet.g.alchemy.com/v2/${providerApiKey}`,  // ETH Mainnet
+        blockNumber: 26_000_000,  // ETH Mainnet fork
+        // url: `https://arb-mainnet.g.alchemy.com/v2/${providerApiKey}`,  // Arbitrum Mainnet
+        // blockNumber: 469_000_000,  // Arbitrum Mainnet fork block
         // url: `https://base-mainnet.g.alchemy.com/v2/${providerApiKey}`,  // Base Mainnet
         // blockNumber: 45_000_000,  // Base Mainnet fork block
         // url: `https://base-sepolia.g.alchemy.com/v2/${providerApiKey}`,  // Base Sepolia
@@ -82,7 +96,7 @@ const config: HardhatUserConfig = {
       ],
     },
     mainnet: {
-      url: `https://eth-mainnet.alchemyapi.io/v2/${providerApiKey}`,
+      url: `https://eth-mainnet.g.alchemy.com/v2/${providerApiKey}`,
       accounts: [deployerPrivateKey],
     },
     sepolia: {

@@ -369,4 +369,41 @@ interface IPrecogMasterV8 {
         uint256 deadline,
         bytes calldata sig
     ) external returns (uint256 amountIn);
+
+    /**
+     * @notice Sells shares for an account using a signed Permit2 transfer
+     * @dev Allows market operators to execute sells for accounts via gasless Permit2 signatures.
+     * @param account Address selling the shares and receiving the collateral payout
+     * @param marketId Unique market identifier
+     * @param outcome Outcome index for which shares are being sold (e.g., 1=YES, 2=NO)
+     * @param sharesAmount Number of shares to sell (64.64 fixed point)
+     * @param minAmountOut Minimum amount of collateral tokens expected to receive (slippage protection)
+     * @param nonce Underlying market's internal `sells` counter to prevent signature replay
+     * @param deadline Unix timestamp after which signature expires
+     * @param sig EIP-712 or ERC-1271 signature from the account authorizing the sell operation
+     * @return amountOut Actual collateral received from the sale and sent to account
+     */
+    function sellMarketSharesFor(
+        address account,
+        uint256 marketId,
+        uint256 outcome,
+        int128 sharesAmount,
+        uint256 minAmountOut,
+        uint256 nonce,
+        uint256 deadline,
+        bytes calldata sig
+    ) external returns (uint256 amountOut);
+
+    /**
+     * @notice Redeems winning shares in batch for multiple accounts
+     * @dev Allows market operators to execute "marketRedeemShares" for many accounts in a single transaction.
+     * @dev The list of accounts needed could be calculated using the "SharesBought" events.
+     * @param marketId Unique market identifier
+     * @param accounts The list of accounts to redeem shares for (skips account if can not redeem)
+     * @return redeems The number of successful redeems
+     */
+    function redeemMarketSharesBatch(
+        uint256 marketId,
+        address[] memory accounts
+    ) external returns (uint256 redeems);
 }

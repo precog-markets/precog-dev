@@ -23,7 +23,7 @@
     "blo": "~1.0.1",
     "clsx": "^2.1.1",
     "daisyui": "4.12.10",
-    "next": "16.2.9",
+    "next": "16.4.5",
     "next-themes": "~0.2.1",
     "nprogress": "~0.2.0",
     "qrcode.react": "~3.1.0",
@@ -35,7 +35,7 @@
     "tailwind-merge": "^3.3.1",
     "use-debounce": "~8.0.4",
     "usehooks-ts": "2.13.0",
-    "viem": "2.8.16",
+    "viem": "2.21.19",
     "wagmi": "2.14.15",
     "zustand": "~4.1.2"
   },
@@ -49,15 +49,15 @@
     "abitype": "1.0.2",
     "autoprefixer": "~10.4.12",
     "eslint": "^9",
-    "eslint-config-next": "16.1.7",
+    "eslint-config-next": "16.4.5",
     "eslint-config-prettier": "~8.5.0",
     "eslint-plugin-prettier": "~4.2.1",
-    "postcss": "8.5.10",
+    "postcss": "^8.5.18",
     "prettier": "~2.8.4",
     "tailwindcss": "~3.4.3",
     "type-fest": "~4.6.0",
     "typescript": "~5.7.2",
-    "vercel": "54.15.1",
+    "vercel": "latest",
     "webpack": "^5.105.0"
   }
 }

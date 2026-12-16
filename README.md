@@ -19,6 +19,11 @@ This repository contains all smart contracts for the Precog forecasting protocol
 
 ## Mainnet Latest Deployments
 
+### ETHEREUM (`chain: 1`)
+- **PrecogMaster**: [0x00000000007b252D8e610b253A5EC1B4D51A49d5](https://etherscan.io/address/0x00000000007b252D8e610b253A5EC1B4D51A49d5)
+- **PrecogMarket**: [0x6dB9655d752274E191f117113FCa9e0D6CD3d1D1](https://etherscan.io/address/0x6dB9655d752274E191f117113FCa9e0D6CD3d1D1) (Recipe for all markets)
+- **PrecogRealityOracle**: [0xedF3F1A822fE643e5e9Dd3182703eFf8298096aE](https://etherscan.io/address/0xedF3F1A822fE643e5e9Dd3182703eFf8298096aE) 
+
 ### BASE (`chain: 8453`)
 - **PrecogMaster**: [0x00000000000c109080dfa976923384b97165a57a](https://basescan.org/address/0x00000000000c109080dfa976923384b97165a57a)
 - **PrecogMarket**: [0x44769bE6853918e939281b2f669f9a58608Cb55B](https://basescan.org/address/0x44769bE6853918e939281b2f669f9a58608Cb55B) (Recipe for all markets)
@@ -30,7 +35,7 @@ This repository contains all smart contracts for the Precog forecasting protocol
 - **PrecogRealityOracle**: [0x87Ae8A07529363309a0eFcD2ce83c1a7f2B7ccB5](https://arbiscan.io/address/0x87ae8a07529363309a0efcd2ce83c1a7f2b7ccb5) 
 <hr/>
 
-## Testnet Latest Deployments (Base Sepolia)
+## Testnet Latest Deployments (Base Sepolia `chain: 84532`)
 - **PrecogMasterV8**: [0x61ec71F1Fd37ecc20d695E83F3D68e82bEfe8443](https://sepolia.basescan.org/address/0x61ec71F1Fd37ecc20d695E83F3D68e82bEfe8443)
 - **PrecogMarketV8**: [0xfB4CD4779980896893B1855ad5A89E3ACCA7fc87](https://sepolia.basescan.org/address/0xfB4CD4779980896893B1855ad5A89E3ACCA7fc87) (Recipe for all markets)
 - **PrecogRealityOracleV3**: [0xcA96BBDC3e45614c6F49CcF8cb913C0965Dca2E5](https://sepolia.basescan.org/address/0xcA96BBDC3e45614c6F49CcF8cb913C0965Dca2E5)

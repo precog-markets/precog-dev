@@ -39,6 +39,12 @@ function getActualSourcesForContract(sources: Record<string, any>, contractName:
     const sourceName = sourcePath.split("/").pop()?.split(".sol")[0];
     if (sourceName === contractName) {
       const contractContent = sources[sourcePath].content as string;
+      if (!contractContent) {
+        console.log(`\n> Warning! No content found: ${contractName} at ${sourcePath}\n`);
+        continue;
+      }
+      // Only for debug
+      // console.log(`Generating Abi: ${contractName} [size: ${contractContent.length}]`);
       const regex = /contract\s+(\w+)\s+is\s+([^{}]+)\{/;
       const match = contractContent.match(regex);
 
